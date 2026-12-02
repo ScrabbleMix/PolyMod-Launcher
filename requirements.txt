@@ -1,2 +1,9 @@
+# Required
 # Python 3.14 is supported from pygame-ce 2.5.6
 pygame-ce>=2.5.6
+
+# Recommended: reads the animated bookmark icon (BookmarkAnim.gif)
+pillow>=10.0
+
+# Optional: animated PicoBG menu background (also needs assets/PicoBGLoop.mp4)
+# opencv-python
