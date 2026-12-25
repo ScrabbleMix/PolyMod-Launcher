@@ -100,7 +100,7 @@ The launcher loads its pictures, fonts and sounds from the `assets/` folder next
 |-|-|
 |`FunkinOptions.otf`|English font|
 |`menuDesat.png`|background|
-|`FNF\_logo.png`|logo on the GAME screen|
+|`FNF_logo.png`|logo on the GAME screen|
 |`GameButton.png`, `GameButtonSelected.png`|GAME button in the main menu|
 |`ModsButton.png`, `ModsButtonSelected.png`|MODS button in the main menu|
 |`OptionsButton.png`, `OptionsButtonSelected.png`|OPTIONS button in the main menu|
