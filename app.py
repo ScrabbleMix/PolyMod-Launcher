@@ -24,6 +24,7 @@ from services import INDEX_LOCK, MOD_PAGE_URL, comment_item, cover_url, download
 
 
 from core import game_root, is_within
+from core import listen_for_links, mod_id_from_link, set_link_registration
 from core import BACKUP_DIR, CHK_ALL, CHK_BACK, CHK_NEXT, CHK_PER_PAGE, CHK_PREV, CHK_ROW_H, CHK_ROW_Y, CHK_RUN, chk_btn, write_log
 from core import JN_BACK, JN_CLEAR, JN_NEXT, JN_PER_PAGE, JN_PREV, JN_ROW_Y, fmt_duration, jn_row, journal_stats, load_journal, save_journal
 from services import ENGINE_PATTERNS, check_updates, find_conflicts, is_installed, replace_mod, scan_mods
@@ -1635,7 +1636,7 @@ class JournalMixin:
 class App(BaseMixin, ScreenMixin, OptionsMixin, SetupMixin, ModsMixin, ManageMixin, BuildsMixin, ModPageMixin, CheckMixin, ProgressMixin, JournalMixin):
     """The window: it combines the parts above and runs the main loop."""
 
-    def __init__(self):
+    def __init__(self, link=None):
         pygame.init()
         logo = os.path.join(ASSETS, "LauncherLogo.png")
         if os.path.isfile(logo):
@@ -1699,6 +1700,51 @@ class App(BaseMixin, ScreenMixin, OptionsMixin, SetupMixin, ModsMixin, ManageMix
         self.update_geo()
         self.apply_music()
         self.load_page()
+
+        self.sync_link_registration()
+        listen_for_links(lambda text: self.jobs.put(lambda: self.open_link(text)))
+        if link:
+            self.jobs.put(lambda: self.open_link(link))
+
+    def sync_link_registration(self):
+        """Keeps the polymod: link pointing at this launcher while the GameBanana 1-click setting is on (Windows)."""
+        try:
+            set_link_registration(self.cfg["gb_links"])
+        except Exception as err:
+            self.set_status(later("st_link_error", e=err))
+
+    def open_link(self, text):
+        """Opens the page of the mod that a 1-click or mod link points to. Nothing is downloaded or installed."""
+        mod_id = mod_id_from_link(text)
+        if mod_id is None:
+            write_log("Link not understood: " + text)
+            shown = text if len(text) <= 70 else text[:67] + "..."
+            return self.set_status(later("st_link_bad", link=shown))
+        self.focus_window()
+        self.open_mod_directly(mod_id)
+
+    def open_mod_directly(self, mod_id):
+        self.set_status(later("st_loading_mod", id=mod_id))
+
+        def job():
+            name = mod_name(mod_id)
+            rec = {"_idRow": mod_id, "_sName": name or f"Mod {mod_id}", "cover": None,
+                   "cat": "", "date": 0, "likes": 0, "views": 0}
+            self.jobs.put(lambda: self.open_mod_page(rec))
+
+        threading.Thread(target=job, daemon=True).start()
+
+    def focus_window(self):
+        """Brings the launcher window to the front on Windows, as far as Windows allows it."""
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            hwnd = pygame.display.get_wm_info()["window"]
+            ctypes.windll.user32.ShowWindow(hwnd, 9)
+            ctypes.windll.user32.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
 
     def run(self):
         clock = pygame.time.Clock()

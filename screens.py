@@ -20,6 +20,7 @@ from core import MAN_CHECK
 from core import journal_end, journal_start
 from core import game_root, has_lime, missing_vc_runtime
 from core import LAYOUT_ORDER, POS_NAMES, set_language
+from core import MENU_BG_ITEMS, MUSIC_ITEMS, cover_picture, printable_text
 from core import FONT_FILE, OTHER_FONT, W, mix
 from services import fetch_best_today, get_bytes, scan_mods, set_enabled
 
@@ -52,6 +53,7 @@ class BaseMixin:
         return self.sized(12)
 
     def load_fonts(self):
+        self.printable_cache = {}
         self.f_title, self.f_head = self.sized(70), self.sized(56)
         self.f_body, self.f_small, self.f_tiny = self.sized(38), self.sized(22), self.sized(16)
 
@@ -84,6 +86,13 @@ class BaseMixin:
         avg = sum(pygame.transform.average_color(base, pygame.Rect(0, 0, 60, 60))[:3]) // 3
         base.fill((255 - avg,) * 3, special_flags=pygame.BLEND_RGB_ADD)
         self.bg_base = base
+        self.bg_xmas = None
+        xmas = os.path.join(ASSETS, "BGchristmas.png")
+        if os.path.isfile(xmas):
+            try:
+                self.bg_xmas = cover_picture(pygame.image.load(xmas).convert(), W, H)
+            except pygame.error:
+                self.bg_xmas = None
         self.shades = {name: make_shade(name) for name in LAYOUTS}
         self.thumbs = {}
         for key, name in LAYOUT_THUMBS.items():
@@ -208,9 +217,17 @@ class BaseMixin:
         for i, ln in enumerate(lines[:max_lines]):
             self.text(ln, font, color, x, y + i * line_h)
 
+    def printable(self, s, font):
+        """The text as the font draws it (see printable_text), worked out once for each font and text."""
+        cache = self.__dict__.setdefault("printable_cache", {})
+        key = (id(font), s)
+        if key not in cache:
+            cache[key] = printable_text(s, font)
+        return cache[key]
+
     def text(self, s, font, color, x, y, alpha=255):
         if s:
-            img = font.render(s, True, color)
+            img = font.render(self.printable(s, font), True, color)
             if alpha < 255:
                 img.set_alpha(alpha)
             self.screen.blit(img, (x, y))
@@ -262,11 +279,12 @@ class BaseMixin:
         self.text(s, self.fit_font(s, base, max_w), color, x, y)
 
     def music_path(self):
-        if self.cfg["menu_music"] == "pico":
-            path = os.path.join(ASSETS, MUSIC_FILES["pico"])
-            if os.path.isfile(path):
-                return path
-            self.set_status(later("st_no_pico_music"))
+        key = self.cfg["menu_music"] if self.cfg["menu_music"] in MUSIC_FILES else "bg"
+        path = os.path.join(ASSETS, MUSIC_FILES[key])
+        if os.path.isfile(path):
+            return path
+        if key != "bg":
+            self.set_status(later("st_no_music", name=MUSIC_FILES[key]))
         return os.path.join(ASSETS, MUSIC_FILES["bg"])
 
 class ScreenMixin:
@@ -395,6 +413,12 @@ class ScreenMixin:
         self.games_running = max(0, self.games_running - 1)
         self.apply_music()
 
+    def menu_bg_surface(self):
+        """The picture behind the menu: the Christmas one when it is chosen and in assets, else the Dynamic one."""
+        if self.cfg["menu_bg"] == "christmas" and self.bg_xmas is not None:
+            return self.bg_xmas
+        return self.bg
+
     def draw(self):
         s = self.screen
         self.update_geo()
@@ -409,7 +433,7 @@ class ScreenMixin:
         if video is not None:
             s.blit(video.surf, (0, 0))
         else:
-            s.blit(self.bg, (0, 0))
+            s.blit(self.menu_bg_surface(), (0, 0))
         if self.tab == "setup":
             return self.draw_setup()
         s.blit(self.shades[self.cfg["buttons_pos"]], (0, 0))
@@ -762,6 +786,8 @@ class OptionsMixin:
         self.save()
         if key == "bg_music":
             self.apply_music()
+        elif key == "gb_links":
+            self.sync_link_registration()
 
     def cycle_accent(self):
         codes = [c for c, _ in ACCENTS]
@@ -803,6 +829,7 @@ class OptionsMixin:
         self.drop_video()
         self.apply_music()
         self.save()
+        self.sync_link_registration()
         self.set_status(later("st_settings_reset"))
 
     def draw_opts(self):
@@ -858,10 +885,10 @@ class OptionsMixin:
         """A list to choose from, under the row of the option: the background of the menu or its music."""
         self.play("select")
         if key == "menu_bg":
-            items = [("dynamic", tr("bg_dynamic")), ("pico", tr("bg_pico"))]
+            items = [(value, tr(name)) for value, name in MENU_BG_ITEMS]
             current, apply, row = self.cfg["menu_bg"], self.set_menu_bg, OPT_Y["menu_bg"]
         else:
-            items = [("bg", tr("music_bg")), ("pico", tr("music_pico"))]
+            items = [(value, tr(name)) for value, name in MUSIC_ITEMS]
             current, apply, row = self.cfg["menu_music"], self.set_music, OPT_Y["music"]
         self.dropdown = {"key": key, "items": items, "rect": self.option_row(row), "scroll": 0,
                          "current": current, "apply": apply, "up": True}
@@ -872,6 +899,8 @@ class OptionsMixin:
             self.drop_video()
         else:
             self.video_failed = False
+        if value == "christmas" and self.bg_xmas is None:
+            self.set_status(later("st_no_christmas"))
         self.save()
 
     def set_music(self, value):
@@ -901,8 +930,6 @@ SETUP_LAYOUT = [pygame.Rect(210 + i * 220, 540, 210, 50) for i in range(4)]
 SETUP_INSTALL = pygame.Rect(260, 412, 760, 66)
 SETUP_FOLDER = pygame.Rect(260, 492, 760, 66)
 SETUP_LATER = pygame.Rect(260, 572, 760, 66)
-MENU_BG_ITEMS = [("dynamic", "bg_dynamic"), ("pico", "bg_pico")]
-MUSIC_ITEMS = [("bg", "music_bg"), ("pico", "music_pico")]
 
 
 def setup_ink(color):

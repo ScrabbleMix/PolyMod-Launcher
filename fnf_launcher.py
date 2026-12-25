@@ -2,6 +2,7 @@
 import os
 import sys
 import traceback
+from urllib.parse import unquote
 
 
 def folder_dialog():
@@ -28,6 +29,22 @@ if not os.path.isdir(ASSETS_FOLDER):
              "лаунчера. Ожидалась здесь: " + ASSETS_FOLDER)
 
 
+def link_argument():
+    """The polymod: link the launcher was started with, if any (Windows passes it as the argument)."""
+    for arg in sys.argv[1:]:
+        text = unquote(arg.strip().strip('"'))
+        if text.lower().startswith("polymod"):
+            return text
+    return None
+
+
+LINK = link_argument()
+if LINK:
+    from core import send_link_to_open_launcher
+    if send_link_to_open_launcher(LINK):
+        sys.exit(0)
+
+
 from app import App
 from core import install_error_log, write_log
 
@@ -35,7 +52,7 @@ from core import install_error_log, write_log
 if __name__ == "__main__":
     install_error_log()
     try:
-        App().run()
+        App(LINK).run()
     except Exception:
         write_log(traceback.format_exc())
         raise

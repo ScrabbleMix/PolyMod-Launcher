@@ -1,6 +1,6 @@
 # PolyMod Launcher (FNF Launcher)
 
-A launcher for **Friday Night Funkin'** (PolyMod). Install the game builds, browse, search and install mods from GameBanana, manage your mods and start the game, all from one window.
+A launcher for **Friday Night Funkin' V-Slice** (PolyMod). Install the game builds, browse, search and install mods from GameBanana, manage your mods and start the game, all from one window.
 
 This is an unofficial fan tool. It is not affiliated with the Friday Night Funkin' team or GameBanana.
 
@@ -17,8 +17,9 @@ This is an unofficial fan tool. It is not affiliated with the Friday Night Funki
 - **Mod check**: finds files shared by enabled mods (conflicts) and looks for newer versions of GameBanana mods. An update moves the old version into a backup folder
 - **Game journal**: every launch is logged with its build, its enabled mods and the time, and the stats show what you played most
 - **Warnings on Windows** before a game starts, when `lime.ndll` or the Visual C++ runtime is missing
+- **1-click install from GameBanana** (Windows): the install button on a mod page opens this launcher on that mod's page. See [GameBanana 1-click install](#gamebanana-1-click-install)
 - Interface in English, Português (BR), Русский and Español
-- Background (Dynamic, or PicoBG with an animated video), menu music, interface sounds, button colors and button position. Smooth animations, sounds and music can be switched off
+- Background (Dynamic, Christmas, or PicoBG with an animated video), menu music (Fresh, Up In Flames, Bro, Eggnog, Eggnog Erect), interface sounds, button colors and button position. Smooth animations, sounds and music can be switched off
 
 ## Requirements
 
@@ -65,6 +66,14 @@ On the last page choose **Install a build** (V-Slice, Psych Engine or Codename E
 
 Installing or adding a build also sets the game folder. If you need to change it, open OPTIONS and press **Browse...**, then choose the folder that contains the game file itself (for example `Funkin.exe` for V-Slice on Windows).
 
+## GameBanana 1-click install
+
+On a mod page on GameBanana, the 1-click install button for this launcher sends a `polymod:` link. On Windows, the launcher registers that link for your Windows user when the **1-click install links** switch in OPTIONS is on. The switch is on by default, and no administrator rights are needed.
+
+Clicking the button opens the launcher and shows that mod's page. The launcher does not download or install the mod by itself: press **Download** on the page, as usual. If the launcher is already open, the link is passed to it. Turn the switch off to remove the registration.
+
+GameBanana shows the button only for installers it knows about. To test the link without the website, press **Win + R** and enter `polymod:https://gamebanana.com/mmdl/1,Mod,<mod ID>`, where the mod ID is the number in a mod's page address (`gamebanana.com/mods/<mod ID>`).
+
 ## Using the launcher
 
 - **GAME**: **LAUNCH** starts the selected build. The **NewGame** button opens the builds page, the journal button opens the game journal, and the **MODS** button opens your installed mods.
@@ -72,7 +81,7 @@ Installing or adding a build also sets the game folder. If you need to change it
 - **Installed mods**: enable, disable or delete mods. **Mod check** looks for conflicts between enabled mods and for updates (**Check updates**).
 - **Builds**: install a build, add one from a folder, choose the one for GAME, or delete it from disk. Installed builds are kept in `~/FNF_Builds`.
 - **Game journal**: the launches and the stats. Clearing it takes a second click.
-- **OPTIONS**: game folder (**Browse...**), language (click the Language row to switch it), close the launcher on game start, sounds, button color, menu background, menu music, button position, smooth animations and **Reset settings**.
+- **OPTIONS**: game folder (**Browse...**), language (click the Language row to switch it), close the launcher on game start, the 1-click install links switch, sounds, button color, menu background, menu music, button position, smooth animations and **Reset settings**.
 - **F11** switches fullscreen, **Esc** leaves fullscreen.
 
 The first time you use a category or engine filter, the launcher downloads the full mod list once and keeps it for 7 days, so this takes a moment.
@@ -108,7 +117,9 @@ The launcher loads its pictures, fonts and sounds from the `assets/` folder next
 | `TimeIcon.png`, `viewsIcon.png`, `likesIcon.png`, `downloadsIcon.png` | small icons on mod cards and download buttons |
 | `NotBookmarkIcon.png`, `BookmarkIcon.png`, `SelectedIcon.png` | bookmark and checkbox icons |
 | `BookmarkAnim.gif` | animated bookmark icon (needs Pillow) |
-| `BGMusic.mp3`, `BGMusicPico.mp3` | menu music |
+| `BookmarkAnimSheet.png` | frames of the bookmark animation, used when the GIF cannot be read |
+| `BGMusic.mp3`, `BGMusicPico.mp3`, `BGMusicBro.ogg`, `BGMusicEggnog.ogg`, `BGMusicEggnogErect.ogg` | menu music (the default track plays if the chosen file is missing) |
+| `BGchristmas.png` | Christmas menu background (the Dynamic background is used if it is missing) |
 | `PicoBGLoop.mp4` | animated PicoBG background (needs opencv-python) |
 | `CS_select.ogg`, `CS_confirm.ogg` | interface sounds |
 
@@ -139,6 +150,7 @@ Outside the repository:
 - `~/.fnf_journal.json`: the game journal, the last 300 launches
 - `~/FNF_Builds/`: builds installed by the launcher, one folder per build
 - `launcher_log.txt` next to `fnf_launcher.py` (or next to the `.exe`): errors and the log
+- Windows only: the `polymod:` link in the registry, under `HKEY_CURRENT_USER\Software\Classes\polymod`. It is removed when the 1-click switch is off
 
 Inside the game folder:
 
@@ -170,7 +182,12 @@ The result is in `dist/`.
 - **"Microsoft Visual C++ 2015-2022 (x64) is missing"** (Windows): install the Microsoft Visual C++ 2015–2022 Redistributable (x64) from Microsoft, then restart the game.
 - **No folder picker on Linux**: install `python3-tk`.
 - **The PicoBG background does not play**: install opencv-python and check that `assets/PicoBGLoop.mp4` exists.
+- **A 1-click link does nothing**: turn on **1-click install links** in OPTIONS, start the launcher once, then try again. Links work on Windows only.
 - **The bookmark icon does not animate**: turn on **Smooth animations** in OPTIONS. Install Pillow to use the animated GIF version.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## License
 

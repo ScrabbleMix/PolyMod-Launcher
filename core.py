@@ -5,11 +5,13 @@ import math
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 import time
 import traceback
+from urllib.parse import unquote
 
 import pygame
 try:
@@ -20,24 +22,25 @@ except ImportError:
 
 GB_GAME_ID = 8694
 
-VERSION_LINES = ("Friday Night Funkin V-Slice", "PolyMod Launcher 0.3.0")
+VERSION_LINES = ("Friday Night Funkin V-Slice", "PolyMod Launcher 0.3.5")
 
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".fnf_launcher.json")
 
 DEFAULT_CFG = {"game_dir": "", "bg_music": True, "sfx": True, "accent": "FDE871",
                "close_on_play": False, "lang": "en", "animations": True,
                "menu_bg": "dynamic", "buttons_pos": "left", "menu_music": "bg", "builds": [],
-               "setup_done": False}
+               "setup_done": False, "gb_links": True}
 
 ACCENTS = [("FDE871", "acc_default"), ("31B0D1", "acc_cyan"), ("F9393F", "acc_red"),
            ("C24B99", "acc_purple"), ("12FA05", "acc_green")]
 
-OPT_Y = {"head_launcher": 52, "folder": 118, "path": 166, "lang": 206, "close": 258,
-         "head_sfx": 328, "bg_music": 394, "sounds": 446,
-         "head_custom": 514, "color": 580, "anim": 632,
-         "menu_bg": 684, "music": 736, "buttons": 788}
+OPT_Y = {"head_launcher": 52, "folder": 118, "path": 166, "lang": 206, "close": 258, "links": 310,
+         "head_sfx": 380, "bg_music": 446, "sounds": 498,
+         "head_custom": 566, "color": 632, "anim": 684,
+         "menu_bg": 736, "music": 788, "buttons": 840}
 
 TOGGLES = [("tog_close", "close_on_play", OPT_Y["close"]),
+           ("tog_gb_links", "gb_links", OPT_Y["links"]),
            ("tog_bg_music", "bg_music", OPT_Y["bg_music"]), ("tog_sfx", "sfx", OPT_Y["sounds"]),
            ("tog_anim", "animations", OPT_Y["anim"])]
 
@@ -318,11 +321,15 @@ SOURCE_ORDER = ["vslice", "psych", "codename", "folder"]
 
 MENU_KEYS = ("game", "mods", "opts")
 
-MENU_BG_NAMES = {"dynamic": "bg_dynamic", "pico": "bg_pico"}
+MENU_BG_NAMES = {"dynamic": "bg_dynamic", "pico": "bg_pico", "christmas": "bg_christmas"}
+MENU_BG_ITEMS = list(MENU_BG_NAMES.items())
 
-MUSIC_FILES = {"bg": "BGMusic.mp3", "pico": "BGMusicPico.mp3"}
+MUSIC_FILES = {"bg": "BGMusic.mp3", "pico": "BGMusicPico.mp3", "bro": "BGMusicBro.ogg",
+               "eggnog": "BGMusicEggnog.ogg", "eggnog_erect": "BGMusicEggnogErect.ogg"}
 
-MUSIC_NAMES = {"bg": "music_bg", "pico": "music_pico"}
+MUSIC_NAMES = {"bg": "music_bg", "pico": "music_pico", "bro": "music_bro", "eggnog": "music_eggnog",
+               "eggnog_erect": "music_eggnog_erect"}
+MUSIC_ITEMS = list(MUSIC_NAMES.items())
 
 LAYOUT_ORDER = ["down", "left", "right", "up"]
 
@@ -547,10 +554,6 @@ STRINGS = {
                         pt="O fundo animado precisa de opencv-python e de assets/PicoBGLoop.mp4",
                         ru="Для анимированного фона нужны opencv-python и assets/PicoBGLoop.mp4",
                         es="El fondo animado necesita opencv-python y assets/PicoBGLoop.mp4"),
-    "st_no_pico_music": dict(en="BGMusicPico.mp3 is not in assets: the default music plays",
-                             pt="BGMusicPico.mp3 não está em assets: toca a música padrão",
-                             ru="В assets нет BGMusicPico.mp3: играет музыка по умолчанию",
-                             es="Falta BGMusicPico.mp3 en assets: suena la música predeterminada"),
     "builds_title": dict(en="Builds", pt="Versões", ru="Сборки", es="Versiones"),
     "builds_current": dict(en="Current GAME build: {name}", pt="Versão do GAME: {name}",
                            ru="Сборка для GAME: {name}", es="Versión para GAME: {name}"),
@@ -583,6 +586,26 @@ STRINGS = {
     "setup_install": dict(en="Install a build", pt="Instalar uma build", ru="Установить сборку", es="Instalar una versión"),
     "setup_add_folder": dict(en="Add from folder", pt="Adicionar de uma pasta", ru="Добавить из папки", es="Añadir desde carpeta"),
     "setup_later": dict(en="Later", pt="Depois", ru="Позже", es="Más tarde"),
+    "bg_christmas": dict(en="Christmas", pt="Natal", ru="Рождество", es="Navidad"),
+    "music_bro": dict(en="Bro", pt="Bro", ru="Bro", es="Bro"),
+    "music_eggnog": dict(en="Eggnog", pt="Eggnog", ru="Eggnog", es="Eggnog"),
+    "music_eggnog_erect": dict(en="Eggnog Erect", pt="Eggnog Erect", ru="Eggnog Erect", es="Eggnog Erect"),
+    "tog_gb_links": dict(en="1-click install links", pt="Links de instalação em 1 clique",
+                         ru="Ссылки «установка в 1 клик»", es="Enlaces de instalación con 1 clic"),
+    "st_link_bad": dict(en="This is not a mod link: {link}", pt="Este não é um link de mod: {link}",
+                        ru="Это не ссылка на мод: {link}", es="Este no es un enlace de mod: {link}"),
+    "st_link_error": dict(en="Could not register the polymod: link: {e}",
+                          pt="Não foi possível registrar o link polymod: {e}",
+                          ru="Не удалось зарегистрировать ссылку polymod: {e}",
+                          es="No se pudo registrar el enlace polymod: {e}"),
+    "st_no_music": dict(en="The music file {name} is not in assets: the default music plays",
+                        pt="O arquivo de música {name} não está em assets: toca a música padrão",
+                        ru="Файла музыки {name} нет в assets: играет музыка по умолчанию",
+                        es="El archivo de música {name} no está en assets: suena la música predeterminada"),
+    "st_no_christmas": dict(en="BGchristmas.png is not in assets: the default background is shown",
+                            pt="BGchristmas.png não está em assets: mostra o fundo padrão",
+                            ru="Файла BGchristmas.png нет в assets: показан фон по умолчанию",
+                            es="BGchristmas.png no está en assets: se muestra el fondo predeterminado"),
     "builds_add_folder": dict(en="Add from folder...", pt="Adicionar de uma pasta...",
                               ru="Добавить из папки...", es="Añadir desde carpeta..."),
     "builds_use": dict(en="Use for GAME", pt="Usar no GAME", ru="Для GAME", es="Usar en GAME"),
@@ -841,6 +864,149 @@ def found_text(n, kind, total):
 
 def hex_rgb(h):
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+LINK_SCHEME = "polymod"
+LINK_PORT = int(os.environ.get("POLYMOD_LINK_PORT", "47613"))   # where a second launch hands its link over
+
+
+def cover_picture(img, w, h):
+    """The picture scaled to cover w x h with its middle kept: nothing is stretched."""
+    scale = max(w / img.get_width(), h / img.get_height())
+    big = pygame.transform.smoothscale(img, (round(img.get_width() * scale), round(img.get_height() * scale)))
+    x, y = (big.get_width() - w) // 2, (big.get_height() - h) // 2
+    return big.subsurface(pygame.Rect(x, y, w, h)).copy()
+
+
+def mod_id_from_link(text):
+    """The GameBanana mod ID in a polymod: link (what a 1-click button sends), a mod page link or a bare ID.
+    None for anything else, such as game, tool or sound links."""
+    text = unquote((text or "").strip().strip('"')).strip()
+    head = re.match(r"(?i)polymod:/{0,2}", text)
+    if head:
+        text = text[head.end():].strip().rstrip("/")
+        found = re.search(r"(?i)(?:^|[,/])\s*mod\s*[,/]\s*(\d+)", text) or re.search(r"(?:^|/)mods/(\d+)", text)
+        if found:
+            return int(found.group(1))
+        if re.search(r"[,/]\s*[A-Za-z]+\s*[,/]\s*\d+$", text):
+            return None
+        return int(text) if text.isdigit() else None
+    found = re.search(r"(?:^|/)mods/(\d+)", text) or re.fullmatch(r"(\d{5,})", text)
+    return int(found.group(1)) if found else None
+
+
+SAFE_MARKS = {"【": "[", "】": "]", "［": "[", "］": "]", "（": "(", "）": ")", "：": ":", "；": ";",
+              "，": ",", "｜": "|", "！": "!", "？": "?", "＆": "&", "＊": "*", "＋": "+", "－": "-", "／": "/",
+              "＝": "=", "“": '"', "”": '"', "„": '"', "‘": "'", "’": "'", "…": "...", "–": "-", "—": "-",
+              "\u00a0": " ", "\u3000": " "}
+
+
+def glyph_ok(font, ch):
+    """True when the font has a picture for the character."""
+    try:
+        return font.metrics(ch)[0] is not None
+    except Exception:
+        return ch.isascii()
+
+
+def printable_text(text, font):
+    """The text as the font can draw it. Full-width and curly brackets and quotes become plain ones; any other
+    character the font has no picture for is left out, so no empty squares show on the screen."""
+    out = []
+    for ch in text:
+        if ch in SAFE_MARKS:
+            out.append(SAFE_MARKS[ch])
+        elif ch.isspace() or glyph_ok(font, ch):
+            out.append(ch)
+    return "".join(out)
+
+
+def send_link_to_open_launcher(text):
+    """Passes a link to a launcher that is already open. False when none is open."""
+    try:
+        with socket.create_connection(("127.0.0.1", LINK_PORT), timeout=0.5) as conn:
+            conn.sendall((text.strip() + "\n").encode("utf-8"))
+        return True
+    except OSError:
+        return False
+
+
+def listen_for_links(on_link):
+    """Takes the links that other launches send, in a background thread. False when the port is already taken."""
+    try:
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if os.name != "nt":                          # a port left in TIME_WAIT by an earlier launch must not block this one
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", LINK_PORT))
+        server.listen(4)
+    except OSError:
+        return False
+
+    def serve():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            data = b""
+            with conn:
+                conn.settimeout(2)
+                try:
+                    while b"\n" not in data and len(data) < 4096:
+                        chunk = conn.recv(1024)
+                        if not chunk:
+                            break
+                        data += chunk
+                except OSError:
+                    pass
+            for line in data.decode("utf-8", "replace").splitlines():
+                if line.strip():
+                    on_link(line.strip())
+
+    threading.Thread(target=serve, daemon=True).start()
+    return True
+
+
+def link_command():
+    """The command Windows runs for a polymod: link: this launcher, with the link as its argument."""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" "%1"'
+    return f'"{sys.executable}" "{ENTRY_FILE}" "%1"'
+
+
+def set_link_registration(enabled):
+    """Registers the polymod: link for this Windows user (no administrator rights) or removes it. False elsewhere."""
+    if os.name != "nt":
+        return False
+    import winreg
+    root = "Software\\Classes\\" + LINK_SCHEME
+    if enabled:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root) as key:
+            winreg.SetValueEx(key, "", 0, winreg.REG_SZ, "URL:PolyMod Launcher")
+            winreg.SetValueEx(key, "URL Protocol", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root + "\\shell\\open\\command") as key:
+            winreg.SetValueEx(key, "", 0, winreg.REG_SZ, link_command())
+    else:
+        _delete_key_tree(winreg, root)
+    return True
+
+
+def _delete_key_tree(winreg, path):
+    """Deletes a registry key with everything under it. Child names are collected first, then each is deleted."""
+    try:
+        children, index = [], 0
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_ALL_ACCESS) as key:
+            while True:
+                try:
+                    children.append(winreg.EnumKey(key, index))
+                except OSError:
+                    break
+                index += 1
+        for child in children:
+            _delete_key_tree(winreg, path + "\\" + child)
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+    except FileNotFoundError:
+        pass
 
 
 def tint(img, color):
