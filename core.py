@@ -23,7 +23,7 @@ except ImportError:
 
 GB_GAME_ID = 8694
 
-VERSION_LINES = ("Friday Night Funkin V-Slice", "PolyMod Launcher 0.14.2")
+VERSION_LINES = ("Friday Night Funkin V-Slice", "PolyMod Launcher 0.3.5")
 
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".fnf_launcher.json")
 
