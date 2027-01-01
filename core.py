@@ -11,7 +11,8 @@ import sys
 import threading
 import time
 import traceback
-from urllib.parse import unquote
+import unicodedata
+from urllib.parse import unquote, urlsplit
 
 import pygame
 try:
@@ -22,7 +23,7 @@ except ImportError:
 
 GB_GAME_ID = 8694
 
-VERSION_LINES = ("Friday Night Funkin V-Slice", "PolyMod Launcher 0.3.5")
+VERSION_LINES = ("Friday Night Funkin V-Slice", "PolyMod Launcher 0.14.2")
 
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".fnf_launcher.json")
 
@@ -406,6 +407,10 @@ STRINGS = {
                                  ru="Сначала выберите папку с игрой в НАСТРОЙКАХ",
                                  es="Primero elige la carpeta del juego en OPCIONES"),
     "st_searching": dict(en="Searching for: {q}", pt="Buscando: {q}", ru="Ищу: {q}", es="Buscando: {q}"),
+    "st_search_refused": dict(en="GameBanana refused the search (HTTP {code}). Details are in launcher_log.txt",
+                              pt="O GameBanana recusou a busca (HTTP {code}). Detalhes em launcher_log.txt",
+                              ru="GameBanana отклонил поиск (HTTP {code}). Подробности в launcher_log.txt",
+                              es="GameBanana rechazó la búsqueda (HTTP {code}). Detalles en launcher_log.txt"),
     "st_no_connection": dict(en="No connection to GameBanana: {e}", pt="Sem conexão com o GameBanana: {e}",
                              ru="Нет связи с GameBanana: {e}", es="Sin conexión con GameBanana: {e}"),
     "st_loading_mod": dict(en="Loading mod {id}...", pt="Carregando o mod {id}...",
@@ -606,6 +611,31 @@ STRINGS = {
                             pt="BGchristmas.png não está em assets: mostra o fundo padrão",
                             ru="Файла BGchristmas.png нет в assets: показан фон по умолчанию",
                             es="BGchristmas.png no está en assets: se muestra el fondo predeterminado"),
+    "st_dl_start": dict(en="Downloading {name}...", pt="Baixando {name}...", ru="Скачиваю {name}...", es="Descargando {name}..."),
+    "st_dl_progress": dict(en="Downloading {name}: {pct}%", pt="Baixando {name}: {pct}%", ru="Скачиваю {name}: {pct}%", es="Descargando {name}: {pct}%"),
+    "st_dl_failed": dict(en="Could not download {name}: {error}", pt="Não foi possível baixar {name}: {error}", ru="Не удалось скачать {name}: {error}", es="No se pudo descargar {name}: {error}"),
+    "st_dl_not_zip": dict(en="{name} is not a ZIP archive: only ZIP can be installed for now", pt="{name} não é um arquivo ZIP: por enquanto só ZIP pode ser instalado", ru="{name} не ZIP-архив: пока можно устанавливать только ZIP", es="{name} no es un archivo ZIP: por ahora solo se puede instalar ZIP"),
+    "st_dl_host": dict(en="The link does not point to GameBanana, nothing was downloaded", pt="O link não aponta para o GameBanana, nada foi baixado", ru="Ссылка ведёт не на GameBanana, ничего не скачано", es="El enlace no apunta a GameBanana, no se descargó nada"),
+    "st_dl_no_folder": dict(en="Choose the game folder in OPTIONS before installing a 1-Click mod", pt="Escolha a pasta do jogo em OPÇÕES antes de instalar um mod com 1 clique", ru="Сначала выберите папку игры в ОПЦИЯХ", es="Elige la carpeta del juego en OPCIONES antes de instalar con 1 clic"),
+    "st_dl_busy": dict(en="Another 1-Click download is in progress", pt="Outro download com 1 clique já está em andamento", ru="Уже идёт другая загрузка с 1 клика", es="Ya hay otra descarga con 1 clic en curso"),
+    "st_dl_cancelled": dict(en="Installation of {name} was cancelled", pt="A instalação de {name} foi cancelada", ru="Установка {name} отменена", es="Se canceló la instalación de {name}"),
+    "modal_title": dict(en="Unusual files in this mod", pt="Arquivos incomuns neste mod", ru="В моде есть необычные файлы", es="Archivos inusuales en este mod"),
+    "modal_text": dict(en="This archive contains programs or scripts: {files}. Install it anyway?", pt="Este arquivo contém programas ou scripts: {files}. Instalar mesmo assim?", ru="В архиве есть программы или скрипты: {files}. Всё равно установить?", es="Este archivo contiene programas o scripts: {files}. ¿Instalar de todos modos?"),
+    "modal_install": dict(en="Install anyway", pt="Instalar mesmo assim", ru="Всё равно установить", es="Instalar de todos modos"),
+    "modal_cancel": dict(en="Cancel", pt="Cancelar", ru="Отмена", es="Cancelar"),
+    "st_link_file_bad": dict(en="Could not read this file link. Check its format, without angle brackets: {link}",
+                             pt="Não entendi este link de arquivo. Confira o formato, sem colchetes angulares: {link}",
+                             ru="Не понял ссылку на файл. Проверьте формат, без угловых скобок: {link}",
+                             es="No entendí este enlace de archivo. Revisa el formato, sin paréntesis angulares: {link}"),
+    "card_download": dict(en="Downloading {pct}%", pt="Baixando {pct}%", ru="Скачивание {pct}%", es="Descargando {pct}%"),
+    "card_download_unknown": dict(en="Downloading...", pt="Baixando...", ru="Скачивание...", es="Descargando..."),
+    "card_check": dict(en="Checking the archive...", pt="Verificando o arquivo...", ru="Проверка архива...", es="Comprobando el archivo..."),
+    "card_install": dict(en="Installing...", pt="Instalando...", ru="Установка...", es="Instalando..."),
+    "card_confirm": dict(en="Waiting for your answer", pt="Aguardando sua resposta", ru="Ждёт подтверждения", es="Esperando tu respuesta"),
+    "card_done": dict(en="Installed", pt="Instalado", ru="Установлено", es="Instalado"),
+    "card_cancelled": dict(en="Cancelled", pt="Cancelado", ru="Отменено", es="Cancelado"),
+    "card_cancel": dict(en="Cancel", pt="Cancelar", ru="Отмена", es="Cancelar"),
+    "card_close": dict(en="Close", pt="Fechar", ru="Закрыть", es="Cerrar"),
     "builds_add_folder": dict(en="Add from folder...", pt="Adicionar de uma pasta...",
                               ru="Добавить из папки...", es="Añadir desde carpeta..."),
     "builds_use": dict(en="Use for GAME", pt="Usar no GAME", ru="Для GAME", es="Usar en GAME"),
@@ -878,20 +908,28 @@ def cover_picture(img, w, h):
     return big.subsurface(pygame.Rect(x, y, w, h)).copy()
 
 
+def clean_link(text):
+    """A link as the launcher reads it: full-width and other compatibility forms made plain, and the invisible
+    characters that some copies bring (zero-width spaces, byte order marks) removed, and so are the angle brackets
+    of a copied placeholder."""
+    text = unicodedata.normalize("NFKC", text or "")
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf" and ch not in "<>").strip()
+
+
 def mod_id_from_link(text):
     """The GameBanana mod ID in a polymod: link (what a 1-click button sends), a mod page link or a bare ID.
     None for anything else, such as game, tool or sound links."""
-    text = unquote((text or "").strip().strip('"')).strip()
+    text = clean_link(unquote((text or "").strip().strip('"')))
     head = re.match(r"(?i)polymod:/{0,2}", text)
     if head:
         text = text[head.end():].strip().rstrip("/")
-        found = re.search(r"(?i)(?:^|[,/])\s*mod\s*[,/]\s*(\d+)", text) or re.search(r"(?:^|/)mods/(\d+)", text)
+        found = re.search(r"(?i)(?<![a-z])mod[^a-z0-9]{1,4}(\d+)", text) or re.search(r"(?i)(?:^|/)mods/(\d+)", text)
         if found:
             return int(found.group(1))
-        if re.search(r"[,/]\s*[A-Za-z]+\s*[,/]\s*\d+$", text):
+        if re.search(r"(?i)(?<![a-z])[a-z]{3,}[^a-z0-9]{1,4}\d+\s*$", text):
             return None
         return int(text) if text.isdigit() else None
-    found = re.search(r"(?:^|/)mods/(\d+)", text) or re.fullmatch(r"(\d{5,})", text)
+    found = re.search(r"(?i)(?:^|/)mods/(\d+)", text) or re.fullmatch(r"(\d{5,})", text)
     return int(found.group(1)) if found else None
 
 
@@ -919,6 +957,25 @@ def printable_text(text, font):
         elif ch.isspace() or glyph_ok(font, ch):
             out.append(ch)
     return "".join(out)
+
+
+def parse_install_link(text):
+    """The archive URL and mod ID of a 1-Click link, polymod:<archive URL>,Mod,<mod ID>. None for other links."""
+    text = clean_link(unquote((text or "").strip().strip('"')))
+    head = re.match(r"(?i)polymod:/{0,2}", text)
+    if not head:
+        return None
+    found = re.match(r"(https?://\S*?/\d+),\s*([A-Za-z]+)\s*,\s*(\d+)\s*/?$", text[head.end():].strip())
+    if not found or found.group(2).lower() != "mod":
+        return None
+    return {"url": found.group(1), "id": int(found.group(3))}
+
+
+def is_gamebanana_url(url):
+    """True for an https link to GameBanana itself, its file servers included."""
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and (host == "gamebanana.com" or host.endswith(".gamebanana.com"))
 
 
 def send_link_to_open_launcher(text):

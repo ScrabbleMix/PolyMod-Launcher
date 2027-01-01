@@ -324,6 +324,10 @@ class ScreenMixin:
                 self.editing = False
 
     def on_click(self, pos):
+        if getattr(self, "modal", None):
+            return self.modal_click(pos)
+        if getattr(self, "link_card", None) is not None and self.link_card_click(pos):
+            return
         if self.tab == "setup":
             return self.setup_click(pos)
         p = self.local(pos)

@@ -28,6 +28,8 @@ from core import listen_for_links, mod_id_from_link, set_link_registration
 from core import BACKUP_DIR, CHK_ALL, CHK_BACK, CHK_NEXT, CHK_PER_PAGE, CHK_PREV, CHK_ROW_H, CHK_ROW_Y, CHK_RUN, chk_btn, write_log
 from core import JN_BACK, JN_CLEAR, JN_NEXT, JN_PER_PAGE, JN_PREV, JN_ROW_Y, fmt_duration, jn_row, journal_stats, load_journal, save_journal
 from services import ENGINE_PATTERNS, check_updates, find_conflicts, is_installed, replace_mod, scan_mods
+from services import download, fetch_profile, install_zip_file, suspicious_files
+from core import BLACK, CHIP_BG, MODS_DIR, W, H, WHITE, is_gamebanana_url, parse_install_link, later, tr
 from core import CHIP_ENGINE, CHIP_SOURCE, HERO_MARK, HERO_OPEN, HERO_PICK, HERO_PIC, HERO_RECT, MODS_BACK, MODS_CARD_W, MODS_COLS, MODS_GAP
 from core import MODS_NEXT, MODS_PAGE_LABEL, MODS_PREV, MOD_PER_PAGE, SEL_CLEAR, BOOKMARK_FIELDS, card_check, card_cover_h
 from core import card_rect, card_star, fmt_age, fit_size, load_bookmarks, mods_grid, toggle_bookmark
@@ -163,7 +165,10 @@ class ModsMixin:
 
     def request_failed(self, rid, err):
         if rid == self.req:
-            self.set_status(later("st_no_connection", e=err))
+            if isinstance(err, urllib.error.HTTPError):
+                self.set_status(later("st_search_refused", code=err.code))
+            else:
+                self.set_status(later("st_no_connection", e=err))
 
     def start_search(self):
         self.active_query = self.query.strip()
@@ -1633,7 +1638,15 @@ class JournalMixin:
         self.button(JN_CLEAR, tr("btn_clear_again") if self.jn_armed is not None else tr("btn_clear"), RED, WHITE)
 
 
+class LinkCancelled(Exception):
+    """Raised in the download thread when the user presses Cancel on the 1-Click card."""
+
+
 class App(BaseMixin, ScreenMixin, OptionsMixin, SetupMixin, ModsMixin, ManageMixin, BuildsMixin, ModPageMixin, CheckMixin, ProgressMixin, JournalMixin):
+    link_job = None
+    modal = None
+    link_card = None
+    link_cancel = None
     """The window: it combines the parts above and runs the main loop."""
 
     def __init__(self, link=None):
@@ -1714,14 +1727,221 @@ class App(BaseMixin, ScreenMixin, OptionsMixin, SetupMixin, ModsMixin, ManageMix
             self.set_status(later("st_link_error", e=err))
 
     def open_link(self, text):
-        """Opens the page of the mod that a 1-click or mod link points to. Nothing is downloaded or installed."""
+        """A 1-Click link downloads and installs its mod; a mod page link opens that mod's page."""
+        install = parse_install_link(text)
+        if install is not None:
+            self.focus_window()
+            return self.start_install_link(install)
+        if "mmdl" in text.lower():
+            write_log("File link not understood: " + ascii(text))
+            shown = ascii(text)[1:-1]
+            shown = shown if len(shown) <= 70 else shown[:67] + "..."
+            return self.set_status(later("st_link_file_bad", link=shown))
         mod_id = mod_id_from_link(text)
         if mod_id is None:
-            write_log("Link not understood: " + text)
-            shown = text if len(text) <= 70 else text[:67] + "..."
+            write_log("Link not understood: " + ascii(text))
+            shown = ascii(text)[1:-1]
+            shown = shown if len(shown) <= 70 else shown[:67] + "..."
             return self.set_status(later("st_link_bad", link=shown))
         self.focus_window()
         self.open_mod_directly(mod_id)
+
+    def start_install_link(self, info):
+        """A 1-Click button on a GameBanana mod page: the archive it points to is downloaded and installed."""
+        if not is_gamebanana_url(info["url"]):
+            return self.set_status(later("st_dl_host"))
+        if self.link_job is not None:
+            return self.set_status(later("st_dl_busy"))
+        if not self.cfg["game_dir"]:
+            return self.set_status(later("st_dl_no_folder"))
+        self.link_job = info["id"]
+        self.link_cancel = threading.Event()
+        self.link_card = {"name": f"Mod {info['id']}", "stage": "download", "pct": None, "error": None, "hide_at": None}
+        self.anim["link_card"] = 0.0
+        mods_dir = os.path.join(self.cfg["game_dir"], MODS_DIR)
+        threading.Thread(target=self.link_download, args=(info, mods_dir), daemon=True).start()
+
+    def link_download(self, info, mods_dir):
+        """Runs in a thread: downloads the archive, then installs it, or asks first when it holds programs or scripts."""
+        name, tmp_dir = f"Mod {info['id']}", None
+        cancel = self.link_cancel
+        try:
+            try:
+                rec = dict(fetch_profile(info["id"]))
+            except Exception:
+                rec = {}
+            rec["_idRow"] = info["id"]
+            rec.setdefault("_sName", name)
+            name = rec["_sName"]
+            self.jobs.put(lambda n=name: self.link_set(name=n))
+            tmp_dir = tempfile.mkdtemp(prefix="polymod_")
+            path = os.path.join(tmp_dir, "mod.zip")
+            last = [-1]
+
+            def progress(done, total):
+                if cancel is not None and cancel.is_set():
+                    raise LinkCancelled()
+                if total:
+                    pct = done * 100 // total
+                    if pct != last[0]:
+                        last[0] = pct
+                        self.jobs.put(lambda p=pct: self.link_set(pct=p))
+
+            download(info["url"], path, progress)
+            self.jobs.put(lambda: self.link_set(stage="check"))
+            if not zipfile.is_zipfile(path):
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                text = later("st_dl_not_zip", name=name)
+                return self.jobs.put(lambda t=text: self.link_end(t))
+            suspicious = suspicious_files(path)
+            if suspicious:
+                return self.jobs.put(lambda: self.ask_install(rec, path, tmp_dir, mods_dir, suspicious))
+            self.link_install(rec, path, tmp_dir, mods_dir)
+        except LinkCancelled:
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            text = later("st_dl_cancelled", name=name)
+            self.jobs.put(lambda t=text: self.link_end(t, stage="cancelled"))
+        except Exception as err:
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            text = later("st_dl_failed", name=name, error=err)
+            self.jobs.put(lambda t=text: self.link_end(t))
+
+    def link_install(self, rec, path, tmp_dir, mods_dir):
+        """Runs in a thread: installs a downloaded archive into the mods folder and reports the result."""
+        name = rec["_sName"]
+        try:
+            self.jobs.put(lambda: self.link_set(stage="install"))
+            install_zip_file(path, rec, mods_dir, say=lambda text: self.jobs.put(lambda t=text: self.set_status(t)))
+            self.jobs.put(lambda: self.link_end(None))
+        except Exception as err:
+            text = later("st_dl_failed", name=name, error=err)
+            self.jobs.put(lambda t=text: self.link_end(t))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def link_end(self, text, stage="error"):
+        """Frees the download slot. The card shows the result; the status line shows the message, if there is one."""
+        self.link_job = None
+        self.link_cancel = None
+        if self.link_card is not None:
+            if text is None:
+                self.link_card.update(stage="done", hide_at=time.time() + 4)
+            else:
+                self.link_card.update(stage=stage, error=text,
+                                      hide_at=time.time() + 3 if stage == "cancelled" else None)
+        if text is not None:
+            self.set_status(text)
+
+    def ask_install(self, rec, path, tmp_dir, mods_dir, suspicious):
+        """The continue prompt: the archive holds programs or scripts, so it is installed only if the user agrees."""
+        self.link_set(stage="confirm")
+        self.modal = {"title": "modal_title", "text": "modal_text",
+                      "files": ", ".join(suspicious[:6]) + (" ..." if len(suspicious) > 6 else ""),
+                      "yes": lambda: self.run_link_install(rec, path, tmp_dir, mods_dir),
+                      "no": lambda: self.cancel_link(rec, tmp_dir)}
+
+    def run_link_install(self, rec, path, tmp_dir, mods_dir):
+        threading.Thread(target=self.link_install, args=(rec, path, tmp_dir, mods_dir), daemon=True).start()
+
+    def cancel_link(self, rec, tmp_dir):
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        self.link_end(later("st_dl_cancelled", name=rec["_sName"]), stage="cancelled")
+
+    def modal_rects(self):
+        box = pygame.Rect(W // 2 - 380, H // 2 - 150, 760, 300)
+        return box, pygame.Rect(box.x + 60, box.bottom - 80, 300, 56), pygame.Rect(box.right - 360, box.bottom - 80, 300, 56)
+
+    def modal_click(self, pos):
+        _, yes, no = self.modal_rects()
+        if yes.collidepoint(pos) or no.collidepoint(pos):
+            choice = self.modal["yes" if yes.collidepoint(pos) else "no"]
+            self.modal = None
+            self.play("select")
+            choice()
+
+    def draw_modal(self):
+        box, yes, no = self.modal_rects()
+        veil = pygame.Surface((W, H), pygame.SRCALPHA)
+        veil.fill((0, 0, 0, 150))
+        self.screen.blit(veil, (0, 0))
+        self.panel(box.x, box.y, box.w, box.h)
+        self.setup_text(tr(self.modal["title"]), 40, WHITE, box.x + 30, box.y + 24, box.w - 60)
+        self.draw_wrapped(tr(self.modal["text"], files=self.modal["files"]), self.setup_font(30), WHITE,
+                          box.x + 30, box.y + 96, box.w - 60, 4, 36)
+        self.setup_button(yes, tr("modal_install"), self.accent, BLACK, 28)
+        self.setup_button(no, tr("modal_cancel"), CHIP_BG, WHITE, 28)
+
+    def link_set(self, **fields):
+        """Main thread only: updates the 1-Click card while it is shown."""
+        if self.link_card is not None:
+            self.link_card.update(fields)
+
+    def link_card_rect(self):
+        return pygame.Rect(W - 340, 164, 320, 150)
+
+    def link_card_button(self, box):
+        """The one button: Cancel while downloading, Close when finished; none while the work cannot be stopped."""
+        if self.link_card["stage"] in ("check", "install", "confirm"):
+            return None
+        return pygame.Rect(box.x + 14, box.y + 106, box.w - 28, 34)
+
+    def link_stage_text(self, card):
+        stage = card["stage"]
+        if stage == "download":
+            return tr("card_download", pct=card["pct"]) if card["pct"] is not None else tr("card_download_unknown")
+        if stage in ("check", "install", "confirm", "done", "cancelled"):
+            return tr({"check": "card_check", "install": "card_install", "confirm": "card_confirm",
+                       "done": "card_done", "cancelled": "card_cancelled"}[stage])
+        error = card["error"]
+        return error() if callable(error) else (error or "")
+
+    def draw_link_card(self):
+        """The 1-Click card in the top right corner: the mod, the stage, a progress bar and one button."""
+        card = self.link_card
+        if card.get("hide_at") and time.time() >= card["hide_at"]:
+            self.link_card = None
+            return
+        t = self.ease("link_card", 1.0, 10.0)
+        rect = self.link_card_rect()
+        box = pygame.Rect(rect.x, rect.y + round((1 - t) * 14), rect.w, rect.h)
+        self.panel(box.x, box.y, box.w, box.h)
+        self.setup_text(card["name"], 26, self.accent, box.x + 14, box.y + 12, box.w - 28)
+        self.setup_text(self.link_stage_text(card), 20, WHITE, box.x + 14, box.y + 46, box.w - 28)
+        bar = pygame.Rect(box.x + 14, box.y + 84, box.w - 28, 12)
+        pygame.draw.rect(self.screen, CHIP_BG, bar)
+        stage = card["stage"]
+        if stage == "done":
+            pygame.draw.rect(self.screen, self.accent, bar)
+        elif stage == "download" and card["pct"] is not None:
+            pygame.draw.rect(self.screen, self.accent, pygame.Rect(bar.x, bar.y, bar.w * card["pct"] // 100, bar.h))
+        elif stage in ("download", "check", "install"):
+            block = bar.w * 3 // 10
+            offset = int(pygame.time.get_ticks() / 12) % (bar.w - block)
+            pygame.draw.rect(self.screen, self.accent, pygame.Rect(bar.x + offset, bar.y, block, bar.h))
+        button = self.link_card_button(box)
+        if button is not None:
+            if stage == "download":
+                self.setup_button(button, tr("card_cancel"), CHIP_BG, WHITE, 22)
+            else:
+                self.setup_button(button, tr("card_close"), self.accent, BLACK, 22)
+
+    def link_card_click(self, pos):
+        """A click on the card's button: Cancel stops the download, Close hides the card. True when it was the card."""
+        card = self.link_card
+        if card is None:
+            return False
+        button = self.link_card_button(self.link_card_rect())
+        if button is None or not button.collidepoint(pos):
+            return False
+        if card["stage"] == "download":
+            if self.link_cancel is not None:
+                self.link_cancel.set()
+        else:
+            self.link_card = None
+        self.play("select")
+        return True
 
     def open_mod_directly(self, mod_id):
         self.set_status(later("st_loading_mod", id=mod_id))
@@ -1756,5 +1976,9 @@ class App(BaseMixin, ScreenMixin, OptionsMixin, SetupMixin, ModsMixin, ManageMix
             while not self.jobs.empty():
                 self.jobs.get()()
             self.draw()
+            if self.link_card is not None:
+                self.draw_link_card()
+            if self.modal:
+                self.draw_modal()
             pygame.display.flip()
         pygame.quit()

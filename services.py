@@ -191,22 +191,103 @@ def fetch_best_today(max_pages=3):
     return item
 
 
-def search_remote(query):
-    """GameBanana's own answer for a name: at most two pages of fifty mods, and the second only when the first is full."""
-    q_words = [w for w in words(query) if w not in COMMON_WORDS] or words(query)
-    word = max(q_words, key=len, default="")
-    hits = []
-    if not word:
-        return hits
-    for page in (1, 2):
-        url = (f"https://gamebanana.com/apiv11/Mod/Index?_aFilters[Generic_Game]={GB_GAME_ID}"
-               f"&_aFilters[Generic_Name]={urllib.parse.quote(word)}&_nPage={page}&_nPerpage=50")
-        records = get_json(url).get("_aRecords") or []
-        hits += [m for m in (safe_item(r) for r in records
-                             if r.get("_idRow") and name_matches(query, r.get("_sName") or "")) if m]
-        if len(records) < 50:
+def http_refusal(err):
+    """What GameBanana wrote with a refusal, cut short, for the log. It says which part of the request it refused."""
+    try:
+        return err.read(400).decode("utf-8", "replace").strip()
+    except Exception:
+        return ""
+
+
+SEARCH_PAGES = 4  # GameBanana's site search: up to four pages of twenty records
+INDEX_PAGES = 3   # Mod/Index for the game: up to three pages of fifty records
+
+
+def search_words(query):
+    """The words of a query that count: the words common to every FNF mod are left out, unless nothing else is left."""
+    return [w for w in words(query) if w not in COMMON_WORDS] or words(query)
+
+
+def fetch_search_pages(url_for, pages):
+    """The records of the first pages of a search, one page after another. Reading stops at the last page GameBanana
+    reports, or at the first empty page. A short page does not stop it: a page can hold fewer records than asked."""
+    records = []
+    for page in range(1, pages + 1):
+        data = get_json(url_for(page))
+        batch = data.get("_aRecords") or []
+        records += batch
+        if not batch or (data.get("_aMetadata") or {}).get("_bIsComplete") is True:
             break
-    return hits
+    return records
+
+
+def mods_matching(query, records):
+    """The mods among the records whose names match the query. A record that cannot be read is skipped."""
+    mods = [r for r in records if r.get("_idRow") and r.get("_sModelName", "Mod") == "Mod"
+            and name_matches(query, r.get("_sName") or "")]
+    return [m for m in (safe_item(r) for r in mods) if m]
+
+
+def search_site(query):
+    """GameBanana's own site search (Util/Search/Results), given the whole query."""
+    records = fetch_search_pages(
+        lambda page: (f"https://gamebanana.com/apiv11/Util/Search/Results?_sSearchString={urllib.parse.quote(query)}"
+                      f"&_csvModelInclusions=Mod&_nPage={page}&_nPerpage=20"), SEARCH_PAGES)
+    return mods_matching(query, records)
+
+
+def search_index(query, word, perpage):
+    """Mod/Index for the game, filtered by one word of the name; the names are then checked against the whole query."""
+    records = fetch_search_pages(
+        lambda page: (f"https://gamebanana.com/apiv11/Mod/Index?_aFilters[Generic_Game]={GB_GAME_ID}"
+                      f"&_aFilters[Generic_Name]={urllib.parse.quote(word)}&_nPage={page}&_nPerpage={perpage}"),
+        INDEX_PAGES)
+    return mods_matching(query, records)
+
+
+def rank_hits(query, hits):
+    """Names that are exactly the query come first, then names that hold every word of it. The rest keep their order."""
+    wanted = search_words(query)
+
+    def tier(mod):
+        name_words = words(mod.get("_sName") or "")
+        if name_words == wanted:
+            return 0
+        return 1 if all(w in name_words for w in wanted) else 2
+    return sorted(hits, key=tier)
+
+
+def search_remote(query):
+    """GameBanana's own answer for a name. The site's search is asked, and Mod/Index for the game with fifty records a
+    page (twenty when fifty is refused). The answers are merged, so a mod that one of them misses can still come from
+    the other. A refusal is written to the log; the search fails only when GameBanana refuses every request."""
+    wanted = search_words(query)
+    if not wanted:
+        return []
+    word = max(wanted, key=len)
+    merged, refusal, answered = {}, None, False
+
+    def ask(kind, fetch):
+        nonlocal refusal, answered
+        try:
+            found = fetch()
+        except urllib.error.HTTPError as e:
+            write_log(f"search refused ({kind}): HTTP {e.code}: {http_refusal(e)}")
+            if refusal is None:
+                refusal = e
+            return False
+        answered = True
+        for mod in found:
+            merged.setdefault(mod["_idRow"], mod)
+        write_log(f"search {kind}: {len(found)} mods for {query!r}")
+        return True
+
+    ask("site", lambda: search_site(query))
+    if not ask("index 50", lambda: search_index(query, word, 50)):
+        ask("index 20", lambda: search_index(query, word, 20))
+    if not answered:
+        raise refusal
+    return rank_hits(query, list(merged.values()))
 
 
 def list_url(page, perpage):
@@ -471,6 +552,15 @@ def install_zip_file(zip_path, mod, mods_dir, say, file_id=None):
     else:
         unpack_mod(zip_path, mod, mods_dir, file_id)
         say(later("st_installed", name=mod["_sName"]))
+
+
+SUSPICIOUS_EXT = (".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".scr", ".msi", ".lnk", ".com", ".jar", ".sh", ".reg")
+
+
+def suspicious_files(zip_path):
+    """The files of a zip that are programs or scripts. FNF mods have no need for them (game scripts such as .hx and .lua are not listed)."""
+    with zipfile.ZipFile(zip_path) as z:
+        return [n for n in z.namelist() if n.lower().endswith(SUSPICIOUS_EXT)]
 
 
 def install_file(mod, f, mods_dir, say, progress=None):
